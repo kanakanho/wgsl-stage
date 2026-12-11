@@ -8,11 +8,12 @@ export const ROOM = {
 }
 
 // 投影エリア
-// - 床: 縦4 x 横8 (奥の壁から手前に向かって 4m)
+// - 床: 縦4 x 横8 (部屋の奥行きの中央。奥と手前に 1m ずつ余白)
 // - 左右の壁: 縦4 (床の投影エリアと同じ範囲) x 高さ wallYMin〜wallYMax
+const PROJECTION_DEPTH = 4
 export const PROJECTION = {
-  zMin: -ROOM.depth / 2, // 奥の壁から
-  zMax: -ROOM.depth / 2 + 4, // 4m 手前まで
+  zMin: -PROJECTION_DEPTH / 2,
+  zMax: PROJECTION_DEPTH / 2,
   wallYMin: 0.5,
   wallYMax: 2.5,
 }

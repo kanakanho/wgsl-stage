@@ -1,11 +1,12 @@
 import type { Vec3 } from './math/mat'
 import { lookAt, multiply, perspective } from './math/mat'
+import { PARAMS_FLOATS, paramsFromURL, writeParams } from './params'
 import { buildRoomMesh, PROJECTION, ROOM } from './room'
 import shaderSource from './shader/shader.wgsl?raw'
 
-const UNIFORM_SIZE = 64 + 16 + 16 // mat4x4f + vec4f + vec4f
-// 横方向の視野角 (度)。人間の両眼で見える範囲 (約 120°) に合わせる
-const HORIZONTAL_FOV_DEG = 120
+// mat4x4f + vec4f (room) + vec4f (proj) + 見た目のパラメータ (params.ts)
+const PARAMS_OFFSET = 16 + 4 + 4 // float 単位
+const UNIFORM_SIZE = (PARAMS_OFFSET + PARAMS_FLOATS) * 4
 
 function buildRenderBundle(
   gpuDevice: GPUDevice,
@@ -208,6 +209,9 @@ export default function template(
   resizeTargets()
   window.addEventListener('resize', resizeTargets)
 
+  // 見た目のパラメータ: URL のクエリパラメータから読む
+  const params = paramsFromURL(location.search)
+
   const camera = createCamera(canvas)
   let last = performance.now()
   // アニメーションの経過時間 (秒)。スペースキーで一時停止 / 再開
@@ -230,11 +234,12 @@ export default function template(
 
     const aspect = canvas.width / canvas.height
     // 横方向の視野角から、縦の視野角を画面の縦横比で計算する
-    const fovy = 2 * Math.atan(Math.tan(HORIZONTAL_FOV_DEG * Math.PI / 360) / aspect)
+    const fovy = 2 * Math.atan(Math.tan(params.fov * Math.PI / 360) / aspect)
     const proj = perspective(fovy, aspect, 0.05, 50)
     uniformData.set(multiply(proj, camera.view()), 0)
     uniformData.set([ROOM.width, ROOM.depth, ROOM.height, animTime], 16)
     uniformData.set([PROJECTION.zMin, PROJECTION.zMax, PROJECTION.wallYMin, PROJECTION.wallYMax], 20)
+    writeParams(params, uniformData, PARAMS_OFFSET)
     gpuDevice.queue.writeBuffer(uniformBuffer, 0, uniformData)
 
     const commandEncoder = gpuDevice.createCommandEncoder()

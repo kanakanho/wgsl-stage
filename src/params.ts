@@ -1,0 +1,247 @@
+// 見た目のパラメータ。すべて URL のクエリパラメータで持ち、設定パネルから変更できる
+
+// アピアランスの 1 項目 (Illustrator のアピアランスパネルの「線」1 本に相当)
+// 下から順に重ねて描く
+export interface AppearanceLayer {
+  visible: boolean // 線を表示するか
+  color: string // 線の色 (#rrggbb)
+  opacity: number // 不透明度 (0〜1)
+  width: number // 線の太さの倍率
+  blur: number // ぼかし半径 (線の太さに対する割合)。0 でくっきり
+  blurVisible: boolean // ぼかしを表示するか (非表示ならくっきりした線になる)
+  glow: boolean // 光彩 (内側) を付けているか
+  glowVisible: boolean // 光彩 (内側) を表示するか
+  glowColor: string // 光彩の色 (#rrggbb)
+  glowOpacity: number // 光彩の不透明度 (0〜1)
+  glowBlur: number // 光彩のぼかし (線の太さに対する割合)
+}
+
+// アニメーションの種類
+export const ANIM_PATTERNS = [
+  { id: 'none', label: '何もない (線を描かない)' },
+  { id: 'grow', label: '線が伸びていく (一斉に)' },
+  { id: 'sequence', label: '線が伸びていく (1 本ずつ順番に)' },
+  { id: 'static', label: '線を常に表示 (動かない)' },
+] as const
+export type AnimPattern = typeof ANIM_PATTERNS[number]['id']
+
+export interface Params {
+  pattern: AnimPattern // アニメーションの種類
+  fov: number // 横方向の視野角 (度)
+  projectionGray: number // 投影エリアの灰色 (0〜1)
+  unlitGray: number // 投影されていない床・壁の灰色 (0〜1)
+  rays: number // 放射線の本数
+  offsetAngle: number // 放射線の角度オフセット (ラジアン)
+  widthStart: number // 中心での線の太さ (m)
+  widthGrowth: number // 1m 進むごとに増える線の太さ (m)
+  blurTaps: number // 光彩付きの線をぼかすときのサンプル数 (片側)
+  grow: number // 中央から天井まで伸びる時間 (秒)
+  hold: number // 伸びきったまま止まる時間 (秒)
+  chase: number // 中央から線が消えていく時間 (秒)
+  rest: number // 消えてから次に伸び始めるまでの時間 (秒)
+  stagger: number // 1 本ずつ順番に伸びるとき、最初の線から最後の線までのずれ (秒)
+  layers: AppearanceLayer[]
+}
+
+// シェーダ側の配列の大きさと合わせる
+export const MAX_LAYERS = 8
+export const MAX_RAYS = 64
+
+export function defaultLayer(): AppearanceLayer {
+  return {
+    visible: true,
+    color: '#ffffff',
+    opacity: 1,
+    width: 1,
+    blur: 0,
+    blurVisible: true,
+    glow: false,
+    glowVisible: true,
+    glowColor: '#000000',
+    glowOpacity: 0.75,
+    glowBlur: 0.5,
+  }
+}
+
+export function defaultParams(): Params {
+  return {
+    pattern: 'grow',
+    fov: 120,
+    projectionGray: 0.5,
+    unlitGray: 0.12,
+    rays: 16,
+    offsetAngle: 1 / 16,
+    widthStart: 0.02,
+    widthGrowth: 0.03,
+    blurTaps: 1,
+    grow: 1,
+    hold: -0.1,
+    chase: 1,
+    rest: 1,
+    stagger: 1,
+    layers: [
+      // 下: ぼかした白い線
+      { ...defaultLayer(), opacity: 0.2, blur: 1.2 },
+      // 上: 光彩 (内側) 付きの線
+      { ...defaultLayer(), blur: 0.1, glow: true, glowOpacity: 0.75, glowBlur: 0.6 },
+    ],
+  }
+}
+
+// 数値パラメータとクエリパラメータ名の対応
+export const NUMBER_KEYS = [
+  'fov',
+  'projectionGray',
+  'unlitGray',
+  'rays',
+  'offsetAngle',
+  'widthStart',
+  'widthGrowth',
+  'blurTaps',
+  'grow',
+  'hold',
+  'chase',
+  'rest',
+  'stagger',
+] as const satisfies readonly (keyof Params)[]
+
+// レイヤーは `layer` を重ねて書く (下から順)
+//   layer=ffffff,0.2,1,1.2                  光彩なし: 色,不透明度,太さ倍率,ぼかし
+//   layer=ffffff,1,1,0.1,000000,0.75,0.6    光彩あり: …,光彩の色,光彩の不透明度,光彩のぼかし
+// ぼかしと光彩のぼかしは、その場所の線の太さに対する割合 (1 なら太さと同じ半径)
+// 先頭に `!` を付けた項目は非表示 (値は残す)
+//   色に `!` → 線ごと非表示、ぼかしに `!` → ぼかしを非表示、光彩の色に `!` → 光彩を非表示
+const HIDDEN = '!'
+
+function hide(v: string | number, visible: boolean): string {
+  return visible ? String(v) : `${HIDDEN}${v}`
+}
+
+function layerToString(l: AppearanceLayer): string {
+  const base = [hide(l.color.replace('#', ''), l.visible), l.opacity, l.width, hide(l.blur, l.blurVisible)]
+  if (l.glow)
+    base.push(hide(l.glowColor.replace('#', ''), l.glowVisible), l.glowOpacity, l.glowBlur)
+  return base.join(',')
+}
+
+// `!` を外した値と、表示するかどうか
+function unhide(s: string | undefined): [string | undefined, boolean] {
+  return s?.startsWith(HIDDEN) ? [s.slice(1), false] : [s, true]
+}
+
+function parseColor(s: string | undefined, fallback: string): string {
+  return s && /^[0-9a-f]{6}$/i.test(s) ? `#${s.toLowerCase()}` : fallback
+}
+
+function parseNum(s: string | undefined | null, fallback: number): number {
+  if (s == null || s === '')
+    return fallback
+  const v = Number(s)
+  return Number.isFinite(v) ? v : fallback
+}
+
+function layerFromString(s: string): AppearanceLayer {
+  const d = defaultLayer()
+  const [rc, o, w, rb, rgc, go, gb] = s.split(',')
+  const [c, visible] = unhide(rc)
+  const [b, blurVisible] = unhide(rb)
+  const [gc, glowVisible] = unhide(rgc)
+  return {
+    visible,
+    color: parseColor(c, d.color),
+    opacity: parseNum(o, d.opacity),
+    width: parseNum(w, d.width),
+    blur: parseNum(b, d.blur),
+    blurVisible,
+    glow: gc !== undefined,
+    glowVisible,
+    glowColor: parseColor(gc, d.glowColor),
+    glowOpacity: parseNum(go, d.glowOpacity),
+    glowBlur: parseNum(gb, d.glowBlur),
+  }
+}
+
+export function paramsFromURL(search: string): Params {
+  const q = new URLSearchParams(search)
+  const p = defaultParams()
+  for (const k of NUMBER_KEYS)
+    p[k] = parseNum(q.get(k), p[k])
+  const pattern = ANIM_PATTERNS.find(a => a.id === q.get('anim'))
+  if (pattern)
+    p.pattern = pattern.id
+  // `layer` が 1 つもなければ既定のアピアランス、`layer=none` なら線なし
+  const layers = q.getAll('layer')
+  if (layers.length > 0)
+    p.layers = layers.filter(s => s !== 'none').map(layerFromString).slice(0, MAX_LAYERS)
+  return p
+}
+
+export function paramsToSearch(p: Params): string {
+  const q = new URLSearchParams()
+  q.set('anim', p.pattern)
+  for (const k of NUMBER_KEYS)
+    q.set(k, String(p[k]))
+  if (p.layers.length === 0)
+    q.append('layer', 'none')
+  for (const l of p.layers)
+    q.append('layer', layerToString(l))
+  return `?${q.toString().replaceAll('%2C', ',').replaceAll('%21', HIDDEN)}`
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const v = Number.parseInt(hex.slice(1), 16)
+  return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255]
+}
+
+// シェーダの Uniforms (shader.wgsl) の params 以降に書き込むデータ
+// vec4 x 4 (全体の設定) + Layer (vec4 x 3) x MAX_LAYERS
+const GLOBAL_FLOATS = 16
+export const PARAMS_FLOATS = GLOBAL_FLOATS + MAX_LAYERS * 12
+
+// 非表示の効果を外した、実際に描く値
+function effectiveBlur(l: AppearanceLayer): number {
+  return l.blurVisible ? l.blur : 0
+}
+
+export function writeParams(p: Params, out: Float32Array, offset: number) {
+  // 非表示の線は描かない
+  const layers = p.layers.slice(0, MAX_LAYERS).filter(l => l.visible)
+  const maxBlur = Math.max(0, ...layers.map(effectiveBlur))
+  const maxWidth = Math.max(1, ...layers.map(l => l.width))
+  out.set([
+    // look: 投影エリアの灰色, 投影されていない灰色, レイヤー数, 放射線の本数
+    p.projectionGray,
+    p.unlitGray,
+    layers.length,
+    Math.max(0, Math.min(MAX_RAYS, Math.round(p.rays))),
+    // line: 中心での太さ, 増える太さ, 角度オフセット, 光彩付きの線のぼかしサンプル数
+    p.widthStart,
+    p.widthGrowth,
+    p.offsetAngle,
+    Math.max(1, Math.round(p.blurTaps)),
+    // anim: 伸びる, 止まる, 消える, 休む
+    p.grow,
+    p.hold,
+    p.chase,
+    p.rest,
+    // extra: 線を飛ばす判定用に、全レイヤーで一番大きいぼかしと太さの倍率、アニメーションの種類、順番のずれ
+    maxBlur,
+    maxWidth,
+    ANIM_PATTERNS.findIndex(a => a.id === p.pattern),
+    p.stagger,
+  ], offset)
+  layers.forEach((l, i) => {
+    const o = offset + GLOBAL_FLOATS + i * 12
+    const glowOn = l.glow && l.glowVisible
+    out.set([
+      ...hexToRgb(l.color),
+      l.opacity,
+      ...hexToRgb(l.glowColor),
+      glowOn ? l.glowOpacity : 0,
+      effectiveBlur(l),
+      l.glowBlur,
+      l.width,
+      glowOn ? 1 : 0,
+    ], o)
+  })
+}

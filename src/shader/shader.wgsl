@@ -25,6 +25,8 @@ struct Uniforms {
   // x: 全レイヤーで一番大きいぼかし (線の太さに対する割合), y: 一番大きい太さの倍率
   // z: アニメーションの種類 (params.ts の ANIM_PATTERNS の順), w: 1 本ずつ順番に伸びるときのずれ (秒)
   extra: vec4f,
+  // x: 線が出てくるときのイージング, y: 消えていくときのイージング (params.ts の EASINGS の順)
+  ease: vec4f,
   // アピアランス (下から順に重ねる)
   layers: array<Layer, MAX_LAYERS>,
 }
@@ -73,16 +75,38 @@ fn cross2(a: vec2f, b: vec2f) -> f32 {
   return a.x * b.y - a.y * b.x;
 }
 
-// 伸びる速さのイージング (0〜1 → 0〜1)
-// ease-out: 勢いよく飛び出して、天井に近づくにつれてゆっくり止まる
-fn easeGrow(x: f32) -> f32 {
-  let k = 1.0 - clamp(x, 0.0, 1.0);
-  return 1.0 - k * k * k;
+// ゆっくり始まるイージングの曲線 (0〜1 → 0〜1)
+// curve: 1 sine, 2 quad, 3 cubic, 4 quart, 5 expo
+fn easeInCurve(curve: i32, x: f32) -> f32 {
+  switch curve {
+    case 1: { return 1.0 - cos(x * 1.57079633); }
+    case 2: { return x * x; }
+    case 3: { return x * x * x; }
+    case 4: { return x * x * x * x; }
+    case 5: { return select(exp2(10.0 * x - 10.0), 0.0, x <= 0.0); }
+    default: { return x; }
+  }
 }
 
-fn reEaseChase(x: f32) -> f32 {
-  let k = clamp(x, 0.0, 1.0);
-  return k * k * k;
+// イージング (0〜1 → 0〜1)。id は params.ts の EASINGS の順
+// 0 は linear、そのあと曲線ごとに in / out / inOut の 3 つずつ並ぶ
+fn ease(id: i32, x: f32) -> f32 {
+  let t = clamp(x, 0.0, 1.0);
+  if (id <= 0) {
+    return t;
+  }
+  let curve = (id - 1) / 3 + 1;
+  let kind = (id - 1) % 3; // 0: in, 1: out, 2: inOut
+  if (kind == 0) {
+    return easeInCurve(curve, t);
+  }
+  if (kind == 1) {
+    return 1.0 - easeInCurve(curve, 1.0 - t);
+  }
+  if (t < 0.5) {
+    return easeInCurve(curve, t * 2.0) * 0.5;
+  }
+  return 1.0 - easeInCurve(curve, 2.0 - t * 2.0) * 0.5;
 }
 
 // 光彩 (内側): 線のふちで濃く、内側に glowBlur かけて消えていく
@@ -167,8 +191,8 @@ const ANIM_STATIC: i32 = 5; // 線を常に表示 (動かない)
 // 中心から線に沿った距離 (m) で、tail〜head の間だけ線が見える
 fn growHeadTail(t: f32, maxLen: f32) -> vec2f {
   let a = u.anim;
-  let head = maxLen * easeGrow(t / max(a.x, 1e-3));
-  let tail = maxLen * reEaseChase((t - a.x - a.y) / max(a.z, 1e-3));
+  let head = maxLen * ease(i32(u.ease.x), t / max(a.x, 1e-3));
+  let tail = maxLen * ease(i32(u.ease.y), (t - a.x - a.y) / max(a.z, 1e-3));
   return vec2f(head, tail);
 }
 

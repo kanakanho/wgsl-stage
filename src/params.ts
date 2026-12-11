@@ -27,6 +27,27 @@ export const ANIM_PATTERNS = [
 ] as const
 export type AnimPattern = typeof ANIM_PATTERNS[number]['id']
 
+// イージングの種類 (シェーダの ease() と同じ順。linear のあと、曲線ごとに in / out / inOut)
+export const EASINGS = [
+  { id: 'linear', label: 'linear (一定の速さ)' },
+  { id: 'inSine', label: 'in sine (ゆっくり始まる)' },
+  { id: 'outSine', label: 'out sine (ゆっくり終わる)' },
+  { id: 'inOutSine', label: 'in-out sine (ゆっくり始まり終わる)' },
+  { id: 'inQuad', label: 'in quad (ゆっくり始まる)' },
+  { id: 'outQuad', label: 'out quad (ゆっくり終わる)' },
+  { id: 'inOutQuad', label: 'in-out quad (ゆっくり始まり終わる)' },
+  { id: 'inCubic', label: 'in cubic (ゆっくり始まる)' },
+  { id: 'outCubic', label: 'out cubic (ゆっくり終わる)' },
+  { id: 'inOutCubic', label: 'in-out cubic (ゆっくり始まり終わる)' },
+  { id: 'inQuart', label: 'in quart (ゆっくり始まる)' },
+  { id: 'outQuart', label: 'out quart (ゆっくり終わる)' },
+  { id: 'inOutQuart', label: 'in-out quart (ゆっくり始まり終わる)' },
+  { id: 'inExpo', label: 'in expo (ゆっくり始まる)' },
+  { id: 'outExpo', label: 'out expo (ゆっくり終わる)' },
+  { id: 'inOutExpo', label: 'in-out expo (ゆっくり始まり終わる)' },
+] as const
+export type Easing = typeof EASINGS[number]['id']
+
 export interface Params {
   pattern: AnimPattern // アニメーションの種類
   fov: number // 横方向の視野角 (度)
@@ -42,6 +63,8 @@ export interface Params {
   chase: number // 中央から線が消えていく時間 (秒)
   rest: number // 消えてから次に伸び始めるまでの時間 (秒)
   stagger: number // 1 本ずつ順番に伸びるとき、最初の線から最後の線までのずれ (秒)
+  growEase: Easing // 線が出てくるとき (伸びる / 集まってくる) のイージング
+  chaseEase: Easing // 線が消えていくときのイージング
   layers: AppearanceLayer[]
 }
 
@@ -81,6 +104,8 @@ export function defaultParams(): Params {
     chase: 1,
     rest: 1,
     stagger: 1,
+    growEase: 'outCubic',
+    chaseEase: 'inCubic',
     layers: [
       // 下: ぼかした白い線
       { ...defaultLayer(), opacity: 0.2, blur: 1.2 },
@@ -171,6 +196,11 @@ export function paramsFromURL(search: string): Params {
   const pattern = ANIM_PATTERNS.find(a => a.id === q.get('anim'))
   if (pattern)
     p.pattern = pattern.id
+  for (const k of ['growEase', 'chaseEase'] as const) {
+    const e = EASINGS.find(a => a.id === q.get(k))
+    if (e)
+      p[k] = e.id
+  }
   // `layer` が 1 つもなければ既定のアピアランス、`layer=none` なら線なし
   const layers = q.getAll('layer')
   if (layers.length > 0)
@@ -181,6 +211,8 @@ export function paramsFromURL(search: string): Params {
 export function paramsToSearch(p: Params): string {
   const q = new URLSearchParams()
   q.set('anim', p.pattern)
+  q.set('growEase', p.growEase)
+  q.set('chaseEase', p.chaseEase)
   for (const k of NUMBER_KEYS)
     q.set(k, String(p[k]))
   if (p.layers.length === 0)
@@ -196,8 +228,8 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 // シェーダの Uniforms (shader.wgsl) の params 以降に書き込むデータ
-// vec4 x 4 (全体の設定) + Layer (vec4 x 3) x MAX_LAYERS
-const GLOBAL_FLOATS = 16
+// vec4 x 5 (全体の設定) + Layer (vec4 x 3) x MAX_LAYERS
+const GLOBAL_FLOATS = 20
 export const PARAMS_FLOATS = GLOBAL_FLOATS + MAX_LAYERS * 12
 
 // 非表示の効果を外した、実際に描く値
@@ -231,6 +263,11 @@ export function writeParams(p: Params, out: Float32Array, offset: number) {
     maxWidth,
     ANIM_PATTERNS.findIndex(a => a.id === p.pattern),
     p.stagger,
+    // ease: 出てくるとき・消えていくときのイージング
+    EASINGS.findIndex(e => e.id === p.growEase),
+    EASINGS.findIndex(e => e.id === p.chaseEase),
+    0,
+    0,
   ], offset)
   layers.forEach((l, i) => {
     const o = offset + GLOBAL_FLOATS + i * 12

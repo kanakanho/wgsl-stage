@@ -1,5 +1,5 @@
 import type { AppearanceLayer, Params } from './params'
-import { ANIM_PATTERNS, defaultLayer, defaultParams, MAX_LAYERS } from './params'
+import { ANIM_PATTERNS, defaultLayer, defaultParams, EASINGS, MAX_LAYERS } from './params'
 // 見た目は modest-ui (https://modest-ui.com/) を使う。CSS だけのライブラリで、.mdst-ui の中に効く
 import 'mdst-ui/dist/modest-ui.css'
 
@@ -112,6 +112,16 @@ export function createPanel(params: Params, onChange: () => void) {
           onChange()
         })
         rows.push(row('種類', select))
+        // 出てくるとき・消えていくときのイージング
+        for (const [key, label] of [['growEase', '入りのイージング'], ['chaseEase', '消えるときのイージング']] as const) {
+          const easeSelect = el('select', { className: 'mdst-dropdown mdst-dropdown--sm' }, EASINGS.map(e =>
+            el('option', { value: e.id, textContent: e.label, selected: e.id === params[key] })))
+          easeSelect.addEventListener('change', () => {
+            params[key] = easeSelect.value as Params[typeof key]
+            onChange()
+          })
+          rows.push(row(label, easeSelect))
+        }
       }
       for (const [key, label, step] of group.fields) {
         rows.push(row(label, numberInput(params[key], step, (v) => {

@@ -21,6 +21,8 @@ export const ANIM_PATTERNS = [
   { id: 'none', label: '何もない (線を描かない)' },
   { id: 'grow', label: '線が伸びていく (一斉に)' },
   { id: 'sequence', label: '線が伸びていく (1 本ずつ順番に)' },
+  { id: 'gather', label: '光が集まってくる (一斉に)' },
+  { id: 'gatherSequence', label: '光が集まってくる (1 本ずつ順番に)' },
   { id: 'static', label: '線を常に表示 (動かない)' },
 ] as const
 export type AnimPattern = typeof ANIM_PATTERNS[number]['id']

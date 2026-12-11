@@ -159,7 +159,9 @@ fn layerLine(l: Layer, perp: f32, pathLen: f32, baseR: f32, head: f32, tail: f32
 const ANIM_NONE: i32 = 0; // 何もない (線を描かない)
 const ANIM_GROW: i32 = 1; // 線が伸びていく (一斉に)
 const ANIM_SEQUENCE: i32 = 2; // 線が伸びていく (1 本ずつ順番に)
-const ANIM_STATIC: i32 = 3; // 線を常に表示 (動かない)
+const ANIM_GATHER: i32 = 3; // 光が集まってくる (一斉に)
+const ANIM_GATHER_SEQUENCE: i32 = 4; // 光が集まってくる (1 本ずつ順番に)
+const ANIM_STATIC: i32 = 5; // 線を常に表示 (動かない)
 
 // 線が伸びていくアニメーション: 時刻 t (1 周期の中の秒) での先端 head と後端 tail
 // 中心から線に沿った距離 (m) で、tail〜head の間だけ線が見える
@@ -178,14 +180,25 @@ fn rayHeadTail(i: i32, rayCount: i32, maxLen: f32) -> vec2f {
   if (pattern == ANIM_STATIC) {
     return vec2f(maxLen, 0.0);
   }
-  if (pattern == ANIM_SEQUENCE) {
+
+  var ht: vec2f;
+  if (pattern == ANIM_SEQUENCE || pattern == ANIM_GATHER_SEQUENCE) {
     // 1 本ずつ順番に遅らせる。全部が消え終わってから次の周期を始める
     let stagger = max(u.extra.w, 0.0);
     let delay = stagger * f32(i) / f32(max(rayCount, 1));
     let t = u.room.w % (cycle + stagger) - delay;
-    return growHeadTail(t, maxLen);
+    ht = growHeadTail(t, maxLen);
   }
-  return growHeadTail(u.room.w % cycle, maxLen);
+  else {
+    ht = growHeadTail(u.room.w % cycle, maxLen);
+  }
+
+  if (pattern == ANIM_GATHER || pattern == ANIM_GATHER_SEQUENCE) {
+    // 光が集まってくる: 伸びていく線を、線に沿って前後反転させる
+    // 天井 (経路の端) から光が現れて中心へ向かい、後ろ側も中心へ向かって消えていく
+    return vec2f(maxLen - ht.y, maxLen - ht.x);
+  }
+  return ht;
 }
 
 // ステージ (床の投影エリア) の中心から放射状に伸びる線を、アピアランスの順に重ねた色

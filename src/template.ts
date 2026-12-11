@@ -1,12 +1,19 @@
 import type { Vec3 } from './math/mat'
 import { lookAt, multiply, perspective } from './math/mat'
-import { PARAMS_FLOATS, paramsFromURL, writeParams } from './params'
+import { createPanel } from './panel'
+import { PARAMS_FLOATS, paramsFromURL, paramsToSearch, writeParams } from './params'
 import { buildRoomMesh, PROJECTION, ROOM } from './room'
 import shaderSource from './shader/shader.wgsl?raw'
 
 // mat4x4f + vec4f (room) + vec4f (proj) + 見た目のパラメータ (params.ts)
 const PARAMS_OFFSET = 16 + 4 + 4 // float 単位
 const UNIFORM_SIZE = (PARAMS_OFFSET + PARAMS_FLOATS) * 4
+
+// 入力欄に文字を打っているときはキー操作を無視する
+function isTyping(e: KeyboardEvent): boolean {
+  const t = e.target as HTMLElement | null
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')
+}
 
 function buildRenderBundle(
   gpuDevice: GPUDevice,
@@ -60,7 +67,10 @@ function createCamera(canvas: HTMLCanvasElement) {
     // 上スクロール (deltaY < 0) で前進
     wheelForward -= dy * 0.003
   }, { passive: false })
-  window.addEventListener('keydown', e => keys.add(e.key.toLowerCase()))
+  window.addEventListener('keydown', (e) => {
+    if (!isTyping(e))
+      keys.add(e.key.toLowerCase())
+  })
   window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()))
 
   function update(dt: number) {
@@ -187,10 +197,14 @@ export default function template(
   let msaaTexture: GPUTexture | undefined
   let depthTexture: GPUTexture | undefined
   function resizeTargets() {
-    canvas.width = Math.max(1, Math.floor(window.innerWidth * devicePixelRatio))
-    canvas.height = Math.max(1, Math.floor(window.innerHeight * devicePixelRatio))
-    canvas.style.width = `${window.innerWidth}px`
-    canvas.style.height = `${window.innerHeight}px`
+    // 描画エリア (#app) の大きさに合わせる。PC 幅では設定パネルの分だけ狭い
+    const area = canvas.parentElement!
+    const w = area.clientWidth
+    const h = area.clientHeight
+    canvas.width = Math.max(1, Math.floor(w * devicePixelRatio))
+    canvas.height = Math.max(1, Math.floor(h * devicePixelRatio))
+    canvas.style.width = `${w}px`
+    canvas.style.height = `${h}px`
     msaaTexture?.destroy()
     depthTexture?.destroy()
     msaaTexture = gpuDevice.createTexture({
@@ -207,10 +221,14 @@ export default function template(
     })
   }
   resizeTargets()
-  window.addEventListener('resize', resizeTargets)
+  // ウィンドウの大きさだけでなく、パネルの表示切り替えで描画エリアが変わったときも作り直す
+  new ResizeObserver(resizeTargets).observe(canvas.parentElement!)
 
-  // 見た目のパラメータ: URL のクエリパラメータから読む
+  // 見た目のパラメータ: URL のクエリパラメータから読み、設定パネルで変えたら URL に書き戻す
   const params = paramsFromURL(location.search)
+  createPanel(params, () => {
+    history.replaceState(null, '', paramsToSearch(params))
+  })
 
   const camera = createCamera(canvas)
   let last = performance.now()
@@ -218,7 +236,7 @@ export default function template(
   let animTime = 0
   let paused = false
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Space' && !e.repeat) {
+    if (e.code === 'Space' && !e.repeat && !isTyping(e)) {
       e.preventDefault()
       paused = !paused
     }

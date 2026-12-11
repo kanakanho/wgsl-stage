@@ -19,6 +19,133 @@
         overflow: hidden;
         overscroll-behavior: none;
       }
+      /* 描画エリア。PC 幅では右の設定パネルの分だけ狭める */
+      #app {
+        position: fixed;
+        inset: 0;
+      }
+      /* 設定パネル。部品の見た目は modest-ui に任せ、ここでは配置と並びだけ決める */
+      #panel {
+        /* modest-ui の配色をダークにする */
+        color-scheme: dark;
+        --mdst-radius: 6px;
+        --mdst-color-border: #444;
+        --mdst-flow-space: 0.5em;
+        display: none;
+        position: fixed;
+        top: 48px;
+        right: 8px;
+        bottom: 8px;
+        width: 320px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 12px;
+        background: var(--mdst-color-bg);
+        color: var(--mdst-color-fg);
+        font-size: 13px;
+        border: 1px solid var(--mdst-color-border);
+        border-radius: 8px;
+        z-index: 1;
+      }
+      #panel.open {
+        display: block;
+      }
+      /* スマホなど狭い画面: 「設定」ボタンで開閉する */
+      #panel-toggle {
+        position: fixed;
+        top: 8px;
+        right: 8px;
+        z-index: 2;
+      }
+      #panel > * + * {
+        margin-top: 10px;
+      }
+      #panel .section-body {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-top: 8px;
+      }
+      /* ラベルと入力欄を横に並べる */
+      #panel .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      #panel .row > span {
+        color: var(--mdst-color-muted);
+      }
+      #panel .row input[type='number'] {
+        width: 96px;
+        flex: none;
+      }
+      #panel .row select {
+        width: 180px;
+        flex: none;
+      }
+      #panel .full {
+        width: 100%;
+      }
+      /* アピアランスの線 1 本 */
+      #panel .layer {
+        background: var(--mdst-color-subtle);
+        border: 1px solid var(--mdst-color-border);
+      }
+      #panel .layer-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #panel .layer-head strong {
+        flex: 1;
+      }
+      #panel .layer .mdst-card__body {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      /* 効果 (ぼかし・光彩) */
+      #panel .effect {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 6px 0 6px 10px;
+        border-left: 2px solid var(--mdst-color-border);
+      }
+      #panel .effect-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #panel .effect-head span {
+        flex: 1;
+      }
+      /* 非表示の線・効果は薄く表示する */
+      #panel .hidden > :not(.layer-head, .effect-head),
+      #panel .hidden > .layer-head strong,
+      #panel .hidden > .effect-head span {
+        opacity: 0.4;
+      }
+      /* PC 幅: 設定パネルを右側に常に表示する */
+      @media (min-width: 900px) {
+        #app {
+          right: 340px;
+        }
+        #panel-toggle {
+          display: none;
+        }
+        #panel {
+          display: block;
+          top: 0;
+          right: 0;
+          bottom: 0;
+          width: 340px;
+          border: none;
+          border-left: 1px solid var(--mdst-color-border);
+          border-radius: 0;
+        }
+      }
       canvas {
         /* inline要素だと下に隙間ができてスクロール可能になるため block にする */
         display: block;

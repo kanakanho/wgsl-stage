@@ -1,20 +1,96 @@
+import type { Vec3 } from './math/mat'
+import { lookAt, multiply, perspective } from './math/mat'
+import { buildRoomMesh, PROJECTION, ROOM } from './room'
 import shaderSource from './shader/shader.wgsl?raw'
+
+const UNIFORM_SIZE = 64 + 16 + 16 // mat4x4f + vec4f + vec4f
 
 function buildRenderBundle(
   gpuDevice: GPUDevice,
   pipeline: GPURenderPipeline,
+  bindGroup: GPUBindGroup,
+  vertexBuffer: GPUBuffer,
+  indexBuffer: GPUBuffer,
+  indexCount: number,
   presentationFormat: GPUTextureFormat,
   multiSampleCount: number,
 ): GPURenderBundle {
-  const renderBundleDescriptor: GPURenderBundleEncoderDescriptor = {
+  const encoder = gpuDevice.createRenderBundleEncoder({
     colorFormats: [presentationFormat],
     depthStencilFormat: 'depth24plus',
     sampleCount: multiSampleCount,
+  })
+  encoder.setPipeline(pipeline)
+  encoder.setBindGroup(0, bindGroup)
+  encoder.setVertexBuffer(0, vertexBuffer)
+  encoder.setIndexBuffer(indexBuffer, 'uint16')
+  encoder.drawIndexed(indexCount)
+  return encoder.finish()
+}
+
+// 部屋の中を見回すためのカメラ (ドラッグで視点回転、WASD/矢印で移動、Q/E で上下)
+function createCamera(canvas: HTMLCanvasElement) {
+  const state = {
+    pos: [0, 1.6, ROOM.depth / 2 - 0.3] as Vec3,
+    yaw: 0, // 0 で奥 (-z) を向く
+    pitch: -0.1,
+  }
+  const keys = new Set<string>()
+  let dragging = false
+
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = true
+    canvas.setPointerCapture(e.pointerId)
+  })
+  canvas.addEventListener('pointerup', () => (dragging = false))
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging)
+      return
+    state.yaw += e.movementX * 0.004
+    state.pitch = Math.max(-1.5, Math.min(1.5, state.pitch - e.movementY * 0.004))
+  })
+  window.addEventListener('keydown', e => keys.add(e.key.toLowerCase()))
+  window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()))
+
+  function update(dt: number) {
+    const speed = 2 * dt
+    const fwd: Vec3 = [Math.sin(state.yaw), 0, -Math.cos(state.yaw)]
+    const right: Vec3 = [Math.cos(state.yaw), 0, Math.sin(state.yaw)]
+    let f = 0
+    let r = 0
+    let up = 0
+    if (keys.has('w') || keys.has('arrowup'))
+      f += 1
+    if (keys.has('s') || keys.has('arrowdown'))
+      f -= 1
+    if (keys.has('d') || keys.has('arrowright'))
+      r += 1
+    if (keys.has('a') || keys.has('arrowleft'))
+      r -= 1
+    if (keys.has('e'))
+      up += 1
+    if (keys.has('q'))
+      up -= 1
+
+    const m = 0.1 // 壁にめり込まないための余白
+    const p = state.pos
+    p[0] = clamp(p[0] + (fwd[0] * f + right[0] * r) * speed, -ROOM.width / 2 + m, ROOM.width / 2 - m)
+    p[1] = clamp(p[1] + up * speed, m, ROOM.height - m)
+    p[2] = clamp(p[2] + (fwd[2] * f + right[2] * r) * speed, -ROOM.depth / 2 + m, ROOM.depth / 2 - m)
   }
 
-  const encoder = gpuDevice.createRenderBundleEncoder(renderBundleDescriptor)
-  encoder.setPipeline(pipeline)
-  return encoder.finish()
+  function view(): Float32Array {
+    const cp = Math.cos(state.pitch)
+    const dir: Vec3 = [Math.sin(state.yaw) * cp, Math.sin(state.pitch), -Math.cos(state.yaw) * cp]
+    const p = state.pos
+    return lookAt(p, [p[0] + dir[0], p[1] + dir[1], p[2] + dir[2]], [0, 1, 0])
+  }
+
+  return { update, view }
+}
+
+function clamp(v: number, lo: number, hi: number) {
+  return Math.min(hi, Math.max(lo, v))
 }
 
 export default function template(
@@ -27,17 +103,27 @@ export default function template(
 
   const shaderModule = gpuDevice.createShaderModule({ code: shaderSource })
 
-  // レンダリングパイプラインの作成
   const pipeline = gpuDevice.createRenderPipeline({
     layout: 'auto',
     vertex: {
       module: shaderModule,
       entryPoint: 'vs_main',
+      buffers: [{
+        arrayStride: 6 * 4,
+        attributes: [
+          { shaderLocation: 0, offset: 0, format: 'float32x3' }, // position
+          { shaderLocation: 1, offset: 3 * 4, format: 'float32x3' }, // normal
+        ],
+      }],
     },
     fragment: {
       module: shaderModule,
       entryPoint: 'fs_main',
       targets: [{ format: presentationFormat }],
+    },
+    primitive: {
+      topology: 'triangle-list',
+      cullMode: 'none',
     },
     depthStencil: {
       format: 'depth24plus',
@@ -49,68 +135,104 @@ export default function template(
     },
   })
 
-  // MSAA（マルチサンプルアンチエイリアシング）のための設定
-  const msaaTexture = gpuDevice.createTexture({
-    size: [canvas.width, canvas.height],
-    sampleCount: multiSampleCount,
-    format: presentationFormat,
-
-    usage: GPUTextureUsage.RENDER_ATTACHMENT,
+  // 部屋のメッシュ
+  const mesh = buildRoomMesh()
+  const vertexBuffer = gpuDevice.createBuffer({
+    size: mesh.vertices.byteLength,
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
   })
-  const msaaView = msaaTexture.createView()
-
-  // 深度バッファの作成
-  // 深度バッファは、物体の前後関係を正しく描画するために使用される
-  const depthTexture = gpuDevice.createTexture({
-    size: [canvas.width, canvas.height],
-    sampleCount: multiSampleCount,
-    format: 'depth24plus',
-    usage: GPUTextureUsage.RENDER_ATTACHMENT,
+  gpuDevice.queue.writeBuffer(vertexBuffer, 0, mesh.vertices)
+  const indexBuffer = gpuDevice.createBuffer({
+    size: mesh.indices.byteLength, // 36 * 2 = 72 bytes (4 の倍数)
+    usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
   })
-  const depthView = depthTexture.createView()
+  gpuDevice.queue.writeBuffer(indexBuffer, 0, mesh.indices)
+
+  // ユニフォーム
+  const uniformBuffer = gpuDevice.createBuffer({
+    size: UNIFORM_SIZE,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  })
+  const uniformData = new Float32Array(UNIFORM_SIZE / 4)
+  const bindGroup = gpuDevice.createBindGroup({
+    layout: pipeline.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: uniformBuffer } }],
+  })
 
   const renderBundle = buildRenderBundle(
     gpuDevice,
     pipeline,
+    bindGroup,
+    vertexBuffer,
+    indexBuffer,
+    mesh.indices.length,
     presentationFormat,
     multiSampleCount,
   )
 
-  // フレームごとの描画処理
-  function frame() {
-    // コマンドエンコーダーの作成
+  // MSAA / 深度テクスチャ (ウィンドウサイズ変更時に作り直す)
+  let msaaTexture: GPUTexture | undefined
+  let depthTexture: GPUTexture | undefined
+  function resizeTargets() {
+    canvas.width = Math.max(1, Math.floor(window.innerWidth * devicePixelRatio))
+    canvas.height = Math.max(1, Math.floor(window.innerHeight * devicePixelRatio))
+    canvas.style.width = `${window.innerWidth}px`
+    canvas.style.height = `${window.innerHeight}px`
+    msaaTexture?.destroy()
+    depthTexture?.destroy()
+    msaaTexture = gpuDevice.createTexture({
+      size: [canvas.width, canvas.height],
+      sampleCount: multiSampleCount,
+      format: presentationFormat,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    })
+    depthTexture = gpuDevice.createTexture({
+      size: [canvas.width, canvas.height],
+      sampleCount: multiSampleCount,
+      format: 'depth24plus',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    })
+  }
+  resizeTargets()
+  window.addEventListener('resize', resizeTargets)
+
+  const camera = createCamera(canvas)
+  const start = performance.now()
+  let last = start
+
+  function frame(now: number) {
+    const dt = Math.min(0.1, (now - last) / 1000)
+    last = now
+    camera.update(dt)
+
+    const proj = perspective(Math.PI / 3, canvas.width / canvas.height, 0.05, 50)
+    uniformData.set(multiply(proj, camera.view()), 0)
+    uniformData.set([ROOM.width, ROOM.depth, ROOM.height, (now - start) / 1000], 16)
+    uniformData.set([PROJECTION.zMin, PROJECTION.zMax, PROJECTION.wallYMin, PROJECTION.wallYMax], 20)
+    gpuDevice.queue.writeBuffer(uniformBuffer, 0, uniformData)
+
     const commandEncoder = gpuDevice.createCommandEncoder()
     const passEncoder = commandEncoder.beginRenderPass({
-      // 描画先のテクスチャ
       colorAttachments: [
         {
-          // 描画先のテクスチャビュー。MSAAを使用する場合は、マルチサンプル用のテクスチャビューを指定する
-          view: msaaView,
-
-          // GPURenderPassColorAttachment#viewがマルチサンプルの場合、
-          // このカラーアタッチメントの解決された出力を受け取るテクスチャサブリソースを記述するGPUTextureViewです。
+          view: msaaTexture!.createView(),
           resolveTarget: context.getCurrentTexture().createView(),
-
-          // クリアカラーの設定
-          clearValue: { r: 1.0, g: 1.0, b: 1.0, a: 1 },
+          clearValue: { r: 0, g: 0, b: 0, a: 1 },
           loadOp: 'clear',
           storeOp: 'store',
         },
       ],
-      // 深度バッファの設定
       depthStencilAttachment: {
-        view: depthView,
+        view: depthTexture!.createView(),
         depthClearValue: 1.0,
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
       },
     })
 
-    // レンダーバンドルの実行
     passEncoder.executeBundles([renderBundle])
     passEncoder.end()
 
-    // コマンドの送信
     gpuDevice.queue.submit([commandEncoder.finish()])
     requestAnimationFrame(frame)
   }

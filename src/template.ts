@@ -4,6 +4,8 @@ import { buildRoomMesh, PROJECTION, ROOM } from './room'
 import shaderSource from './shader/shader.wgsl?raw'
 
 const UNIFORM_SIZE = 64 + 16 + 16 // mat4x4f + vec4f + vec4f
+// 横方向の視野角 (度)。人間の両眼で見える範囲 (約 120°) に合わせる
+const HORIZONTAL_FOV_DEG = 120
 
 function buildRenderBundle(
   gpuDevice: GPUDevice,
@@ -28,7 +30,7 @@ function buildRenderBundle(
   return encoder.finish()
 }
 
-// 部屋の中を見回すためのカメラ (ドラッグで視点回転、WASD/矢印で移動、Q/E で上下)
+// 部屋の中を見回すためのカメラ (ドラッグで視点回転、WASD/矢印で移動、Q/E で上下、上下スクロールで前後、スペースでアニメーションを一時停止)
 function createCamera(canvas: HTMLCanvasElement) {
   const state = {
     pos: [0, 1.6, ROOM.depth / 2 - 0.3] as Vec3,
@@ -37,6 +39,7 @@ function createCamera(canvas: HTMLCanvasElement) {
   }
   const keys = new Set<string>()
   let dragging = false
+  let wheelForward = 0 // 次のフレームで前後に動かす距離 (m)
 
   canvas.addEventListener('pointerdown', (e) => {
     dragging = true
@@ -49,6 +52,13 @@ function createCamera(canvas: HTMLCanvasElement) {
     state.yaw += e.movementX * 0.004
     state.pitch = Math.max(-1.5, Math.min(1.5, state.pitch - e.movementY * 0.004))
   })
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault()
+    // 行単位 (deltaMode=1) のマウスもあるのでピクセルに換算する
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
+    // 上スクロール (deltaY < 0) で前進
+    wheelForward -= dy * 0.003
+  }, { passive: false })
   window.addEventListener('keydown', e => keys.add(e.key.toLowerCase()))
   window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()))
 
@@ -74,9 +84,11 @@ function createCamera(canvas: HTMLCanvasElement) {
 
     const m = 0.1 // 壁にめり込まないための余白
     const p = state.pos
-    p[0] = clamp(p[0] + (fwd[0] * f + right[0] * r) * speed, -ROOM.width / 2 + m, ROOM.width / 2 - m)
+    const wf = wheelForward
+    wheelForward = 0
+    p[0] = clamp(p[0] + (fwd[0] * f + right[0] * r) * speed + fwd[0] * wf, -ROOM.width / 2 + m, ROOM.width / 2 - m)
     p[1] = clamp(p[1] + up * speed, m, ROOM.height - m)
-    p[2] = clamp(p[2] + (fwd[2] * f + right[2] * r) * speed, -ROOM.depth / 2 + m, ROOM.depth / 2 - m)
+    p[2] = clamp(p[2] + (fwd[2] * f + right[2] * r) * speed + fwd[2] * wf, -ROOM.depth / 2 + m, ROOM.depth / 2 - m)
   }
 
   function view(): Float32Array {
@@ -197,17 +209,31 @@ export default function template(
   window.addEventListener('resize', resizeTargets)
 
   const camera = createCamera(canvas)
-  const start = performance.now()
-  let last = start
+  let last = performance.now()
+  // アニメーションの経過時間 (秒)。スペースキーで一時停止 / 再開
+  let animTime = 0
+  let paused = false
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && !e.repeat) {
+      e.preventDefault()
+      paused = !paused
+    }
+  })
 
   function frame(now: number) {
-    const dt = Math.min(0.1, (now - last) / 1000)
+    const elapsed = (now - last) / 1000
+    const dt = Math.min(0.1, elapsed)
     last = now
+    if (!paused)
+      animTime += elapsed
     camera.update(dt)
 
-    const proj = perspective(Math.PI / 3, canvas.width / canvas.height, 0.05, 50)
+    const aspect = canvas.width / canvas.height
+    // 横方向の視野角から、縦の視野角を画面の縦横比で計算する
+    const fovy = 2 * Math.atan(Math.tan(HORIZONTAL_FOV_DEG * Math.PI / 360) / aspect)
+    const proj = perspective(fovy, aspect, 0.05, 50)
     uniformData.set(multiply(proj, camera.view()), 0)
-    uniformData.set([ROOM.width, ROOM.depth, ROOM.height, (now - start) / 1000], 16)
+    uniformData.set([ROOM.width, ROOM.depth, ROOM.height, animTime], 16)
     uniformData.set([PROJECTION.zMin, PROJECTION.zMax, PROJECTION.wallYMin, PROJECTION.wallYMax], 20)
     gpuDevice.queue.writeBuffer(uniformBuffer, 0, uniformData)
 

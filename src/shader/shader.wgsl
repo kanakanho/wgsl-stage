@@ -4,7 +4,8 @@ struct Layer {
   color: vec4f,
   // rgb: 光彩 (内側) の色, a: 光彩の不透明度 (光彩なしなら 0)
   glowColor: vec4f,
-  // x: ぼかし半径, y: 光彩のぼかし (どちらも線の太さに対する割合), z: 太さの倍率, w: 光彩ありなら 1
+  // x: ぼかし半径, y: 光彩のぼかし (どちらも線の太さに対する割合), z: 太さの倍率
+  // w: 線の色を床の模様のグラデーションにするなら 1 (床の模様だけで使う)
   params: vec4f,
 }
 
@@ -27,11 +28,22 @@ struct Uniforms {
   extra: vec4f,
   // x: 線が出てくるときのイージング, y: 消えていくときのイージング (params.ts の EASINGS の順)
   ease: vec4f,
-  // アピアランス (下から順に重ねる)
+  // 床の模様 (虹色回転) x: 円の直径, y: 正方形の一辺, z: パスの太さ (m), w: 不透明度
+  art: vec4f,
+  // x: 床の模様の色の回転角 (ラジアン)
+  artAnim: vec4f,
+  // 床の模様 x: レイヤー数, y: 一番大きいぼかし (線の太さに対する割合), z: 一番大きい太さの倍率
+  artInfo: vec4f,
+  // 光の線のアピアランス (下から順に重ねる)
   layers: array<Layer, MAX_LAYERS>,
+  // 床の模様のアピアランス (下から順に重ねる)
+  artLayers: array<Layer, MAX_LAYERS>,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var artSampler: sampler;
+// 床の模様の円錐グラデーションの色 (横 1 周ぶん)
+@group(0) @binding(2) var gradientTex: texture_2d<f32>;
 
 struct VSOut {
   @builtin(position) position: vec4f,
@@ -304,6 +316,81 @@ fn radialLines(base: vec3f, p: vec3f, n: vec3f, px: f32) -> vec3f {
   return color;
 }
 
+// 線分 a-b までの距離
+fn segmentDistance(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+  let ab = b - a;
+  let t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+  return length(p - a - ab * t);
+}
+
+// 中心が原点、一辺 2h の正方形の輪郭までの距離
+fn squareOutlineDistance(p: vec2f, h: f32) -> f32 {
+  let d = abs(p) - vec2f(h);
+  let sd = length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0);
+  return abs(sd);
+}
+
+// 床の模様のパスまでの距離 (m)。q は模様の中心からの床の位置 (x, z)
+// - 正方形と、同じ大きさの正方形を 45° 回したもの (頂点は 8 方向に 45° 刻み。奥 (-z) にひし形の頂点)
+// - その外側を囲う円
+// - 隣り合う 2 つの頂点の、ちょうど間の方向にある円周上の点へ、両側の頂点から線を伸ばす
+// 1 本のパスとして扱うので、重なった所も 1 本の線と同じ見た目にする (距離の最小値を使う)
+fn artDistance(q: vec2f) -> f32 {
+  let R = u.art.x * 0.5;
+  let h = u.art.y * 0.5;
+  let s = 0.70710678;
+  // 45° 回した座標で測れば、回した正方形も軸に沿った正方形になる
+  let qr = vec2f(q.x + q.y, q.y - q.x) * s;
+  var d = min(squareOutlineDistance(q, h), squareOutlineDistance(qr, h));
+  d = min(d, abs(length(q) - R));
+
+  let vr = h * 1.41421356; // 頂点までの距離
+  for (var k = 0; k < 8; k++) {
+    let a0 = f32(k) * 0.78539816;
+    let v0 = vr * vec2f(sin(a0), -cos(a0));
+    let v1 = vr * vec2f(sin(a0 + 0.78539816), -cos(a0 + 0.78539816));
+    let c = R * vec2f(sin(a0 + 0.39269908), -cos(a0 + 0.39269908));
+    d = min(d, min(segmentDistance(q, v0, c), segmentDistance(q, c, v1)));
+  }
+  return d;
+}
+
+// 床の模様 (虹色回転) を base の上に重ねる
+// パスは床の模様のアピアランス (光の線とは別) の順に、光の線と同じ計算で重ねる
+// 「色をグラデーションにする」線だけ、線の色を回る円錐グラデーションの色に置き換える
+fn floorArt(base: vec3f, p: vec3f, px: f32) -> vec3f {
+  let opacity = clamp(u.art.w, 0.0, 1.0);
+  if (opacity <= 0.0) {
+    return base;
+  }
+  let center = vec2f(0.0, (u.proj.x + u.proj.y) * 0.5);
+  let q = p.xz - center;
+  let d = artDistance(q);
+
+  // ぼかしても届かない所は飛ばす
+  let wMax = u.art.z * u.artInfo.z;
+  let reach = u.artInfo.y * wMax * 1.5 + 2.0 * px;
+  if (d > wMax * 0.5 + reach) {
+    return base;
+  }
+
+  // 上から見て時計回りの角度 (0 = 奥)。回したぶんだけ戻してグラデーションを引く
+  let ang = atan2(q.x, -q.y) - u.artAnim.x;
+  let grad = textureSampleLevel(gradientTex, artSampler, vec2f(ang / 6.28318531, 0.5), 0.0).rgb;
+
+  var color = base;
+  let layerCount = min(i32(u.artInfo.x), MAX_LAYERS);
+  for (var li = 0; li < layerCount; li++) {
+    let l = u.artLayers[li];
+    // 端のない線として評価する (先端・後端は十分遠くに置く)
+    let v = layerLine(l, d, 0.0, u.art.z * 0.5, 1e6, -1e6, px);
+    let baseColor = select(l.color.rgb, grad, l.params.w > 0.5);
+    let lineColor = mix(baseColor, l.glowColor.rgb, v.y);
+    color = mix(color, lineColor, clamp(v.x, 0.0, 1.0) * l.color.a * opacity);
+  }
+  return color;
+}
+
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4f {
   let n = normalize(in.normal);
@@ -311,8 +398,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   // 1 ピクセルの大きさ (m)。dpdx/dpdy は分岐の外 (一様な制御フロー) で計算する必要がある
   let px = max(length(dpdx(in.worldPos)), length(dpdy(in.worldPos)));
   if (proj.z > 0.5) {
-    // 投影エリアの灰色の上に、放射線をアピアランスの順に重ねる
-    return vec4f(radialLines(vec3f(u.look.x), in.worldPos, n, px), 1.0);
+    // 投影エリアの灰色の上に、床なら模様を、その上に放射線をアピアランスの順に重ねる
+    var base = vec3f(u.look.x);
+    if (n.y > 0.5) {
+      base = floorArt(base, in.worldPos, px);
+    }
+    return vec4f(radialLines(base, in.worldPos, n, px), 1.0);
   }
 
   // 投影されていない床・壁は暗い灰色

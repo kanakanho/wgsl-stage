@@ -35,6 +35,16 @@ const GLOBAL_FIELDS: { title: string, fields: [NumberKey, string, number][] }[] 
       ['stagger', '順番のずれ (1 本ずつのとき)', 0.1],
     ],
   },
+  {
+    title: '床の模様 (虹色回転)',
+    fields: [
+      ['artCircle', '円の直径 (m)', 0.05],
+      ['artSquare', '正方形の一辺 (m)', 0.05],
+      ['artWidth', 'パスの太さ (m)', 0.005],
+      ['artSpeed', '色が回る速さ (度/秒)', 1],
+      ['artOpacity', '不透明度 (0 で非表示)', 0.05],
+    ],
+  },
 ]
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -132,17 +142,11 @@ export function createPanel(params: Params, onChange: () => void) {
       panel.append(section(group.title, rows))
     }
 
-    // アピアランス (上に表示した項目ほど上に重なる。Illustrator のアピアランスパネルと同じ並び)
-    const addButton = button('+ 線を追加', () => {
-      params.layers.push(defaultLayer())
-      onChange()
-      render()
-    }, 'mdst-button--solid full')
-    addButton.disabled = params.layers.length >= MAX_LAYERS
-    const cards: Node[] = [addButton]
-    for (let i = params.layers.length - 1; i >= 0; i--)
-      cards.push(layerCard(params.layers[i], i))
-    panel.append(section('アピアランス (上ほど手前)', cards))
+    // アピアランス: 光の線と床の模様は別のオブジェクトなので、別々に持つ
+    panel.append(
+      appearanceSection('アピアランス: 光の線 (上ほど手前)', params.layers),
+      appearanceSection('アピアランス: 床の模様 (上ほど手前)', params.artLayers, true),
+    )
 
     panel.append(button('すべて初期値に戻す', () => {
       Object.assign(params, defaultParams())
@@ -151,7 +155,22 @@ export function createPanel(params: Params, onChange: () => void) {
     }, 'full'))
   }
 
-  function layerCard(layer: AppearanceLayer, index: number): HTMLElement {
+  // アピアランス (上に表示した項目ほど上に重なる。Illustrator のアピアランスパネルと同じ並び)
+  // allowGradient: 線の色を床の模様のグラデーションにする選択肢を出すか
+  function appearanceSection(title: string, layers: AppearanceLayer[], allowGradient = false): HTMLDetailsElement {
+    const addButton = button('+ 線を追加', () => {
+      layers.push(defaultLayer())
+      onChange()
+      render()
+    }, 'mdst-button--solid full')
+    addButton.disabled = layers.length >= MAX_LAYERS
+    const cards: Node[] = [addButton]
+    for (let i = layers.length - 1; i >= 0; i--)
+      cards.push(layerCard(layers, layers[i], i, allowGradient))
+    return section(title, cards)
+  }
+
+  function layerCard(layers: AppearanceLayer[], layer: AppearanceLayer, index: number, allowGradient: boolean): HTMLElement {
     const card = el('div', { className: 'mdst-card mdst-card--sm layer' })
     card.classList.toggle('hidden', !layer.visible)
     const set = <K extends keyof AppearanceLayer>(k: K, v: AppearanceLayer[K]) => {
@@ -164,14 +183,14 @@ export function createPanel(params: Params, onChange: () => void) {
       set('visible', v)
       card.classList.toggle('hidden', !v)
     })
-    const up = button('↑', () => move(index, index + 1), 'mdst-button--borderless')
+    const up = button('↑', () => move(layers, index, index + 1), 'mdst-button--borderless')
     up.title = '手前へ'
-    up.disabled = index === params.layers.length - 1
-    const down = button('↓', () => move(index, index - 1), 'mdst-button--borderless')
+    up.disabled = index === layers.length - 1
+    const down = button('↓', () => move(layers, index, index - 1), 'mdst-button--borderless')
     down.title = '奥へ'
     down.disabled = index === 0
     const remove = button('削除', () => {
-      params.layers.splice(index, 1)
+      layers.splice(index, 1)
       onChange()
       render()
     }, 'mdst-button--borderless mdst-danger')
@@ -179,8 +198,20 @@ export function createPanel(params: Params, onChange: () => void) {
 
     const body = el('div', { className: 'mdst-card__body' })
     card.append(body)
+    const color = colorInput(layer.color, v => set('color', v))
+    if (allowGradient) {
+      // グラデーションにしている間は、色の指定は使わない
+      color.disabled = layer.gradient
+      const gradient = el('input', { type: 'checkbox', checked: layer.gradient, className: 'mdst-input mdst-input--pill' })
+      gradient.setAttribute('role', 'switch')
+      gradient.addEventListener('change', () => {
+        set('gradient', gradient.checked)
+        color.disabled = gradient.checked
+      })
+      body.append(row('色をグラデーションにする', gradient))
+    }
     body.append(
-      row('色', colorInput(layer.color, v => set('color', v))),
+      row('色', color),
       row('不透明度', numberInput(layer.opacity, 0.05, v => set('opacity', v))),
       row('太さの倍率', numberInput(layer.width, 0.1, v => set('width', v))),
     )
@@ -234,9 +265,9 @@ export function createPanel(params: Params, onChange: () => void) {
     return card
   }
 
-  function move(from: number, to: number) {
-    const [l] = params.layers.splice(from, 1)
-    params.layers.splice(to, 0, l)
+  function move(layers: AppearanceLayer[], from: number, to: number) {
+    const [l] = layers.splice(from, 1)
+    layers.splice(to, 0, l)
     onChange()
     render()
   }

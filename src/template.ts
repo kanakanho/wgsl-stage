@@ -1,4 +1,5 @@
 import type { Vec3 } from './math/mat'
+import { createArtResources } from './art'
 import { lookAt, multiply, perspective } from './math/mat'
 import { createPanel } from './panel'
 import { PARAMS_FLOATS, paramsFromURL, paramsToSearch, writeParams } from './params'
@@ -177,9 +178,15 @@ export default function template(
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
   const uniformData = new Float32Array(UNIFORM_SIZE / 4)
+  // 床の模様 (虹色回転) のテクスチャ
+  const art = createArtResources(gpuDevice)
   const bindGroup = gpuDevice.createBindGroup({
     layout: pipeline.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: uniformBuffer } }],
+    entries: [
+      { binding: 0, resource: { buffer: uniformBuffer } },
+      { binding: 1, resource: art.sampler },
+      { binding: 2, resource: art.gradient.createView() },
+    ],
   })
 
   const renderBundle = buildRenderBundle(
@@ -234,6 +241,8 @@ export default function template(
   let last = performance.now()
   // アニメーションの経過時間 (秒)。スペースキーで一時停止 / 再開
   let animTime = 0
+  // 床の模様の色の回転角 (ラジアン)
+  let artAngle = 0
   let paused = false
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space' && !e.repeat && !isTyping(e)) {
@@ -246,8 +255,10 @@ export default function template(
     const elapsed = (now - last) / 1000
     const dt = Math.min(0.1, elapsed)
     last = now
-    if (!paused)
+    if (!paused) {
       animTime += elapsed
+      artAngle = (artAngle + params.artSpeed * Math.PI / 180 * elapsed) % (Math.PI * 2)
+    }
     camera.update(dt)
 
     const aspect = canvas.width / canvas.height
@@ -257,7 +268,7 @@ export default function template(
     uniformData.set(multiply(proj, camera.view()), 0)
     uniformData.set([ROOM.width, ROOM.depth, ROOM.height, animTime], 16)
     uniformData.set([PROJECTION.zMin, PROJECTION.zMax, PROJECTION.wallYMin, PROJECTION.wallYMax], 20)
-    writeParams(params, uniformData, PARAMS_OFFSET)
+    writeParams(params, uniformData, PARAMS_OFFSET, artAngle)
     gpuDevice.queue.writeBuffer(uniformBuffer, 0, uniformData)
 
     const commandEncoder = gpuDevice.createCommandEncoder()

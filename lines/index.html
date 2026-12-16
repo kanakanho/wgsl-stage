@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>wgsl-stage lines</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background: #000;
+        /* 画面いっぱいに映すので、マウスカーソルは出さない (設定パネルの上では出す) */
+        cursor: none;
+      }
+      /* 設定パネル (P キーで開閉)。線の上に重ねて右側に出す。中身の見た目は src/panel.css */
+      #panel {
+        display: none;
+        position: fixed;
+        top: 8px;
+        right: 8px;
+        bottom: 8px;
+        width: 340px;
+        border: 1px solid var(--mdst-color-border);
+        border-radius: 8px;
+        cursor: auto;
+      }
+      #panel.open {
+        display: block;
+      }
+      #panel .keys {
+        color: var(--mdst-color-muted);
+        font-size: 12px;
+      }
+      #app {
+        position: fixed;
+        inset: 0;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/lines/main.ts"></script>
+  </body>
+</html>

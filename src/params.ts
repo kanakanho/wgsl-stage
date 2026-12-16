@@ -97,7 +97,7 @@ export function defaultLayer(): AppearanceLayer {
 }
 
 // 光の線の既定のアピアランス
-function defaultLightLayers(): AppearanceLayer[] {
+export function defaultLightLayers(): AppearanceLayer[] {
   return [
     // 下: ぼかした白い線
     { ...defaultLayer(), opacity: 0.2, blur: 1.2 },
@@ -181,7 +181,7 @@ function hide(v: string | number, visible: boolean): string {
   return visible ? String(v) : `${HIDDEN}${v}`
 }
 
-function layerToString(l: AppearanceLayer): string {
+export function layerToString(l: AppearanceLayer): string {
   const color = `${l.gradient ? GRADIENT : ''}${l.color.replace('#', '')}`
   const base = [hide(color, l.visible), l.opacity, l.width, hide(l.blur, l.blurVisible)]
   if (l.glow)
@@ -198,14 +198,14 @@ function parseColor(s: string | undefined, fallback: string): string {
   return s && /^[0-9a-f]{6}$/i.test(s) ? `#${s.toLowerCase()}` : fallback
 }
 
-function parseNum(s: string | undefined | null, fallback: number): number {
+export function parseNum(s: string | undefined | null, fallback: number): number {
   if (s == null || s === '')
     return fallback
   const v = Number(s)
   return Number.isFinite(v) ? v : fallback
 }
 
-function layerFromString(s: string): AppearanceLayer {
+export function layerFromString(s: string): AppearanceLayer {
   const d = defaultLayer()
   const [rc, o, w, rb, rgc, go, gb] = s.split(',')
   const [rawColor, visible] = unhide(rc)
@@ -267,6 +267,11 @@ export function paramsToSearch(p: Params): string {
     q.append('artLayer', 'none')
   for (const l of p.artLayers)
     q.append('artLayer', layerToString(l))
+  return searchString(q)
+}
+
+// クエリパラメータを、レイヤーの区切りや印 (, ! ~) をエスケープせずに読みやすい形で書く
+export function searchString(q: URLSearchParams): string {
   return `?${q.toString().replaceAll('%2C', ',').replaceAll('%21', HIDDEN).replaceAll('%7E', GRADIENT)}`
 }
 
@@ -278,22 +283,21 @@ function hexToRgb(hex: string): [number, number, number] {
 // シェーダの Uniforms (shader.wgsl) の params 以降に書き込むデータ
 // vec4 x 8 (全体の設定) + Layer (vec4 x 3) x MAX_LAYERS x 2 (光の線, 床の模様)
 const GLOBAL_FLOATS = 32
-const LAYER_FLOATS = 12
+export const LAYER_FLOATS = 12
 export const PARAMS_FLOATS = GLOBAL_FLOATS + MAX_LAYERS * LAYER_FLOATS * 2
 
 // 非表示の効果を外した、実際に描く値
-function effectiveBlur(l: AppearanceLayer): number {
+export function effectiveBlur(l: AppearanceLayer): number {
   return l.blurVisible ? l.blur : 0
 }
 
-// artAngle: 床の模様の色の回転角 (ラジアン)。速さを途中で変えても飛ばないよう、呼び出し側で積算する
 // 非表示の線を除いた、実際に描くレイヤー
-function visibleLayers(layers: AppearanceLayer[]): AppearanceLayer[] {
+export function visibleLayers(layers: AppearanceLayer[]): AppearanceLayer[] {
   return layers.slice(0, MAX_LAYERS).filter(l => l.visible)
 }
 
 // レイヤー (vec4 x 3) を書き込む
-function writeLayers(layers: AppearanceLayer[], out: Float32Array, offset: number) {
+export function writeLayers(layers: AppearanceLayer[], out: Float32Array, offset: number) {
   layers.forEach((l, i) => {
     const o = offset + i * LAYER_FLOATS
     const glowOn = l.glow && l.glowVisible
@@ -310,6 +314,7 @@ function writeLayers(layers: AppearanceLayer[], out: Float32Array, offset: numbe
   })
 }
 
+// artAngle: 床の模様の色の回転角 (ラジアン)。速さを途中で変えても飛ばないよう、呼び出し側で積算する
 export function writeParams(p: Params, out: Float32Array, offset: number, artAngle: number) {
   const layers = visibleLayers(p.layers)
   const maxBlur = Math.max(0, ...layers.map(effectiveBlur))

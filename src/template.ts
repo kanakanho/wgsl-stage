@@ -4,17 +4,13 @@ import { lookAt, multiply, perspective } from './math/mat'
 import { createPanel } from './panel'
 import { PARAMS_FLOATS, paramsFromURL, paramsToSearch, writeParams } from './params'
 import { buildRoomMesh, PROJECTION, ROOM } from './room'
+import lineSource from './shader/line.wgsl?raw'
 import shaderSource from './shader/shader.wgsl?raw'
+import { isTyping } from './ui'
 
 // mat4x4f + vec4f (room) + vec4f (proj) + 見た目のパラメータ (params.ts)
 const PARAMS_OFFSET = 16 + 4 + 4 // float 単位
 const UNIFORM_SIZE = (PARAMS_OFFSET + PARAMS_FLOATS) * 4
-
-// 入力欄に文字を打っているときはキー操作を無視する
-function isTyping(e: KeyboardEvent): boolean {
-  const t = e.target as HTMLElement | null
-  return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')
-}
 
 function buildRenderBundle(
   gpuDevice: GPUDevice,
@@ -125,7 +121,7 @@ export default function template(
 ) {
   const multiSampleCount = 4
 
-  const shaderModule = gpuDevice.createShaderModule({ code: shaderSource })
+  const shaderModule = gpuDevice.createShaderModule({ code: lineSource + shaderSource })
 
   const pipeline = gpuDevice.createRenderPipeline({
     layout: 'auto',
